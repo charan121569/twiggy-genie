@@ -454,9 +454,9 @@
               <div>Welcome to <strong>Genie</strong>! Type any dish word (like <code>biriyani</code>, <code>paneer</code>, <code>dosa</code>) or ask in English / Hinglish.</div>
               <div class="starter-chips">
                 <button class="chip" onclick="sendQuick('biriyani')">Show all Biriyani</button>
-                <button class="chip" onclick="sendQuick('Your usual from Meghana\'s?')">Your usual from Meghana's?</button>
-                <button class="chip" onclick="sendQuick('Order ek paneer tikka masala')">Order Paneer Tikka</button>
-                <button class="chip" onclick="sendQuick('swap the paneer for something less spicy')">Swap less spicy</button>
+                <button class="chip" onclick="sendQuick('Your usual from Chaat Hub 1?')">Your usual from Chaat Hub 1?</button>
+                <button class="chip" onclick="sendQuick('Order Mysore Masala Dosa')">Order Mysore Masala Dosa</button>
+                <button class="chip" onclick="sendQuick('swap for something less spicy')">Swap less spicy</button>
               </div>
             </div>
           </div>
@@ -477,9 +477,10 @@
           <select id="cityFilter" onchange="searchDishesUI()">
             <option value="">My City (Default)</option>
             <option value="Bengaluru">Bengaluru</option>
-            <option value="Mumbai">Mumbai</option>
+            <option value="Chennai">Chennai</option>
             <option value="Delhi">Delhi</option>
             <option value="Hyderabad">Hyderabad</option>
+            <option value="Mumbai">Mumbai</option>
             <option value="Pune">Pune</option>
           </select>
           <label style="display:flex;align-items:center;gap:6px;font-size:0.82rem;color:var(--muted);">
@@ -563,13 +564,7 @@
       <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
         <div style="font-weight:600;font-size:0.85rem;">Add Your Review</div>
         <div style="display:flex;gap:8px;">
-          <select id="revRest" style="flex:1;">
-            <option value="rest_001">Meghana Foods</option>
-            <option value="rest_002">MTR Lalbagh</option>
-            <option value="rest_003">Truffles Koramangala</option>
-            <option value="rest_004">Sattvik Jain Kitchen</option>
-            <option value="rest_006">Paradise Biryani</option>
-          </select>
+          <select id="revRest" style="flex:1;"></select>
           <select id="revRating">
             <option value="5">★★★★★ (5)</option>
             <option value="4">★★★★ (4)</option>
@@ -689,9 +684,9 @@
               <div>Welcome <strong>${p.name}</strong>! You are signed in as <code>${p.email}</code>. Type any dish word (like <code>biriyani</code>, <code>paneer</code>, <code>dosa</code>) or ask in English / Hinglish.</div>
               <div class="starter-chips">
                 <button class="chip" onclick="sendQuick('biriyani')">Show all Biriyani</button>
-                <button class="chip" onclick="sendQuick('Your usual from Meghana\\'s?')">Your usual from Meghana's?</button>
-                <button class="chip" onclick="sendQuick('Order ek paneer tikka masala')">Order Paneer Tikka</button>
-                <button class="chip" onclick="sendQuick('swap the paneer for something less spicy')">Swap less spicy</button>
+                <button class="chip" onclick="sendQuick('Your usual from Chaat Hub 1?')">Your usual from Chaat Hub 1?</button>
+                <button class="chip" onclick="sendQuick('Order Mysore Masala Dosa')">Order Mysore Masala Dosa</button>
+                <button class="chip" onclick="sendQuick('swap for something less spicy')">Swap less spicy</button>
               </div>
             </div>
           </div>
@@ -751,7 +746,7 @@
           <div class="field"><label>Email</label><input id="fEmail" type="email" placeholder="rohan@example.com" /></div>
           <div class="field"><label>Password (min 6 chars)</label><input id="fPassword" type="password" value="genie1234" /></div>
           <div class="field"><label>City</label>
-            <select id="fCity"><option>Bengaluru</option><option>Mumbai</option><option>Delhi</option><option>Hyderabad</option><option>Pune</option></select>
+            <select id="fCity"><option>Bengaluru</option><option>Chennai</option><option>Delhi</option><option>Hyderabad</option><option>Mumbai</option><option>Pune</option></select>
           </div>
           <div class="field"><label>Dietary Preference</label>
             <select id="fDiet"><option value="non_veg">Non-Veg</option><option value="veg">Vegetarian</option><option value="vegan">Vegan</option><option value="eggetarian">Eggetarian</option></select>
@@ -765,7 +760,7 @@
         document.getElementById('modalTitle').textContent = `Edit Profile`;
         fields.innerHTML = `
           <div class="field"><label>City</label>
-            <select id="fCity">${['Bengaluru','Mumbai','Delhi','Hyderabad','Pune'].map(c => `<option ${c===currentProfile.city?'selected':''}>${c}</option>`).join('')}</select>
+            <select id="fCity">${['Bengaluru','Chennai','Delhi','Hyderabad','Mumbai','Pune'].map(c => `<option ${c===currentProfile.city?'selected':''}>${c}</option>`).join('')}</select>
           </div>
           <div class="field"><label>Dietary Preference</label>
             <select id="fDiet">${['non_veg','veg','vegan','eggetarian'].map(d => `<option value="${d}" ${d===currentProfile.dietary_preference?'selected':''}>${d}</option>`).join('')}</select>
@@ -1346,6 +1341,12 @@
 
     async function openGroupHub() {
       document.getElementById('groupModal').classList.add('open');
+      const revSel = document.getElementById('revRest');
+      if (!revSel.options.length) {
+        const res = await fetch('/api/restaurants?limit=30');
+        const rests = await res.json();
+        revSel.innerHTML = rests.map(r => `<option value="${r.id}">${r.name} (${r.city})</option>`).join('');
+      }
       await loadReviews();
     }
 
@@ -1394,10 +1395,14 @@
     }
 
     async function createGroupCartFromHub() {
+      const city = currentProfile ? currentProfile.city : '';
+      const rRes = await fetch(`/api/restaurants?is_open=true&limit=1${city ? '&city=' + encodeURIComponent(city) : ''}`);
+      const rests = await rRes.json();
+      const targetId = rests.length ? rests[0].id : 'R001';
       const res = await fetch('/api/group-carts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ restaurant_id: 'rest_001' })
+        body: JSON.stringify({ restaurant_id: targetId })
       });
       const gc = await res.json();
       document.getElementById('groupCartStatus').innerHTML = `Created Group Cart for <strong>${gc.restaurant_name}</strong> · Share token: <code>${gc.share_token}</code>`;

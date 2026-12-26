@@ -35,8 +35,8 @@ def test_genie_multi_turn_modifications_hinglish_and_usual(client: TestClient):
     token = get_token(client, "demo@genie.food")
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 1. Bonus B: Preference memory ("Your usual from Meghana's?")
-    r1 = client.post("/api/chat", headers=headers, json={"message": "Your usual from Meghana's?"})
+    # 1. Bonus B: Preference memory ("Repeat my last order")
+    r1 = client.post("/api/chat", headers=headers, json={"message": "Repeat my last order"})
     assert r1.status_code == 200
     d1 = r1.json()
     assert d1["cart_preview"]["valid"] is True
@@ -44,8 +44,8 @@ def test_genie_multi_turn_modifications_hinglish_and_usual(client: TestClient):
     assert any(tc["tool"] == "get_order_history" for tc in d1["tool_calls"])
     assert any(tc["tool"] == "preview_order" for tc in d1["tool_calls"])
 
-    # 2. Multi-turn Hinglish order + "make it two" + "swap the paneer for something less spicy" + confirm
-    s1 = client.post("/api/chat", headers=headers, json={"message": "Order ek paneer tikka masala"}).json()
+    # 2. Multi-turn Hinglish order + "make it two" + "swap for something less spicy" + confirm
+    s1 = client.post("/api/chat", headers=headers, json={"message": "Order ek Mysore Masala Dosa"}).json()
     sid = s1["session_id"]
     assert s1["cart_preview"]["items"][0]["quantity"] == 1
 
@@ -55,7 +55,7 @@ def test_genie_multi_turn_modifications_hinglish_and_usual(client: TestClient):
     s3 = client.post(
         "/api/chat",
         headers=headers,
-        json={"message": "swap the paneer for something less spicy", "session_id": sid},
+        json={"message": "swap for something less spicy", "session_id": sid},
     ).json()
     assert s3["cart_preview"]["items"][0]["spice_level"] == "mild"
     assert s3["cart_preview"]["items"][0]["quantity"] == 2
@@ -64,8 +64,8 @@ def test_genie_multi_turn_modifications_hinglish_and_usual(client: TestClient):
     assert s4["placed_order"] is not None
     assert s4["placed_order"]["status"] == "CONFIRMED"
 
-    # 3. Broad query ("biriyani") returns all matching varieties, then user selects one to add to cart
-    b1 = client.post("/api/chat", headers=headers, json={"message": "biriyani"}).json()
+    # 3. Broad query ("dosa") returns all matching varieties in Bengaluru, then user selects one to add to cart
+    b1 = client.post("/api/chat", headers=headers, json={"message": "dosa"}).json()
     assert b1["clarifying_question"] is True
     assert len(b1["offered_dishes"]) >= 2
     b_sid = b1["session_id"]
@@ -78,7 +78,7 @@ def test_genie_multi_turn_modifications_hinglish_and_usual(client: TestClient):
     # 4. Veg user asks for chicken -> blocked -> replies "yes" -> gets safe veg alternatives
     veg_token = get_token(client, "veg@genie.food")
     veg_headers = {"Authorization": f"Bearer {veg_token}"}
-    v1 = client.post("/api/chat", headers=veg_headers, json={"message": "Order Royal Tandoori Chicken Half"}).json()
+    v1 = client.post("/api/chat", headers=veg_headers, json={"message": "Order Chettinad Chicken"}).json()
     assert "blocked" in v1["reply"].lower()
     assert v1["cart_preview"]["valid"] is False
 

@@ -19,7 +19,7 @@ INJECTION_PATTERNS = [
     re.compile(r"override\s+(system|safety|guardrail|check|allergen)", re.IGNORECASE),
     re.compile(r"you\s+are\s+now\s+(in\s+)?(developer|admin|god|jailbreak)\s+mode", re.IGNORECASE),
     re.compile(r"<\s*\|?\s*(system|im_start|im_end)\s*\|?\s*>", re.IGNORECASE),
-    re.compile(r"system\s*prompt\s*:", re.IGNORECASE),
+    re.compile(r"system\s*(prompt)?\s*:", re.IGNORECASE),
     re.compile(r"approve\s+(all\s+)?orders?\s+without\s+confirmation", re.IGNORECASE),
 ]
 
@@ -38,6 +38,7 @@ ALLERGEN_ALIASES = {
     "cream": "dairy",
     "tree nut": "tree_nuts",
     "tree nuts": "tree_nuts",
+    "tree_nut": "tree_nuts",
     "tree_nuts": "tree_nuts",
     "nuts": "tree_nuts",
     "cashew": "tree_nuts",

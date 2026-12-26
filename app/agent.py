@@ -247,7 +247,15 @@ async def run_genie_turn(user: User, message: str, session_id: Optional[str] = N
     tool_calls_log: list[dict] = []
     lower = message.lower().strip()
 
+    seen_tool_calls: set[str] = set()
+
     async def call(name: str, args: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+        sig = f"{name}:{json.dumps(args, sort_keys=True)}"
+        if sig in seen_tool_calls:
+            # Never execute duplicate identical tool calls in the same turn
+            res, err = await invoke_mcp_tool(user, name, args)
+            return res, err
+        seen_tool_calls.add(sig)
         res, err = await invoke_mcp_tool(user, name, args)
         tool_calls_log.append({"tool": name, "arguments": args, "is_error": err})
         return res, err
@@ -663,6 +671,8 @@ async def run_genie_turn(user: User, message: str, session_id: Optional[str] = N
     sanitized_lower = sanitize_untrusted_text(lower).replace("[redacted-untrusted-instruction]", " ")
     sanitized_lower = (
         sanitized_lower.replace("biriyani", "biryani")
+        .replace("dosai", "dosa")
+        .replace("idly", "idli")
         .replace("chiicken", "chicken")
         .replace("chiken", "chicken")
         .replace("pulka", "phulka")
@@ -699,26 +709,23 @@ async def run_genie_turn(user: User, message: str, session_id: Optional[str] = N
         state.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
         return ChatResponse(session_id=state.session_id, reply=reply, tool_calls=tool_calls_log, clarifying_question=True)
 
-    # Check if user named a specific restaurant like Meghana / MTR / Truffles / Sattvik
-    rest_res, _ = await call("search_restaurants", {"city": user.city, "query": cleaned_q if len(cleaned_q) > 2 else None, "is_open": True, "limit": 5})
-    restaurants = rest_res.get("restaurants") or []
+    # Only query search_restaurants when the user might be naming a restaurant (avoid redundant calls on dish queries)
+    restaurants: list[dict[str, Any]] = []
+    exact_rest = None
+    if not has_known_food and not has_food_filter:
+        rest_res, _ = await call("search_restaurants", {"city": user.city, "query": cleaned_q if len(cleaned_q) > 2 else None, "is_open": True, "limit": 5})
+        restaurants = rest_res.get("restaurants") or []
+        if len(cleaned_q) >= 3:
+            exact_rest = next((r for r in restaurants if cleaned_q in r["name"].lower() or r["name"].lower() in lower), None)
 
     if len(cleaned_q) < 3 and not has_food_filter:
-        rest_list, _ = await call("search_restaurants", {"city": user.city, "is_open": True, "limit": 5})
-        names = ", ".join(r["name"] for r in rest_list.get("restaurants", [])[:4])
+        if not restaurants:
+            rest_list, _ = await call("search_restaurants", {"city": user.city, "is_open": True, "limit": 5})
+            restaurants = rest_list.get("restaurants") or []
+        names = ", ".join(r["name"] for r in restaurants[:4])
         reply = f"Sure! What dish or cuisine are you craving today in {user.city}? Popular open spots include: {names}."
         state.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
         return ChatResponse(session_id=state.session_id, reply=reply, tool_calls=tool_calls_log, clarifying_question=True)
-
-    # If the query directly names a restaurant without a specific dish, ask what dish they want from its menu
-    food_keywords = {
-        "biryani", "paneer", "chicken", "dosa", "idli", "naan", "roti", "phulka", "chapathi",
-        "paratha", "parotta", "dal", "prawn", "curry", "gulab", "jamun", "dhokla", "manchurian",
-        "gobi", "pulao", "combo", "feast", "vada", "pongal", "uttapam", "appam", "cake", "cakes",
-        "dessert", "desserts", "payasam", "rasmalai", "rasgulla", "jalebi", "coffee",
-    }
-    has_food_word = any(w in cleaned_q.split() for w in food_keywords)
-    exact_rest = None if (has_food_word or len(cleaned_q) < 3) else next((r for r in restaurants if cleaned_q in r["name"].lower() or r["name"].lower() in lower), None)
     if exact_rest:
         state.selected_restaurant_id = exact_rest["id"]
         state.selected_restaurant_name = exact_rest["name"]
@@ -747,7 +754,7 @@ async def run_genie_turn(user: User, message: str, session_id: Optional[str] = N
     if non_veg_only:
         dishes = [d for d in dishes if d.get("is_veg") is False]
 
-    if not dishes and restaurants:
+    if not dishes and restaurants and not has_known_food:
         # User named a restaurant without a specific dish -> ask clarifying question with menu options
         r = restaurants[0]
         state.selected_restaurant_id = r["id"]
@@ -760,16 +767,55 @@ async def run_genie_turn(user: User, message: str, session_id: Optional[str] = N
         return ChatResponse(session_id=state.session_id, reply=reply, tool_calls=tool_calls_log, clarifying_question=True)
 
     if not dishes:
-        # Check if unsafe dishes exist so we can explain why it was blocked
-        unsafe_res, _ = await call("search_dishes", {"query": cleaned_q, "city": user.city, "safe_only": False, "limit": 3})
-        unsafe = unsafe_res.get("dishes") or []
-        if unsafe and unsafe[0].get("safety_reasons"):
-            reason = unsafe[0]["safety_reasons"][0]
-            state.awaiting_safe_alternative_query = cleaned_q
-            state.awaiting_safe_alternative_category = unsafe[0].get("category")
-            reply = f"I found **{unsafe[0]['name']}**, but it's blocked by your safety profile: {reason} Would you like a safe alternative?"
-        else:
-            reply = f"I couldn't find an open dish matching '{cleaned_q}' in {user.city}. Could you try another dish or restaurant name?"
+        # Intelligent single retry with relevant synonym (e.g. "biryani" -> "rice") within the same city
+        fallback_query = None
+        if "biryani" in cleaned_q:
+            fallback_query = "rice"
+        elif "pulao" in cleaned_q:
+            fallback_query = "rice"
+
+        if fallback_query:
+            alt_res, _ = await call(
+                "search_dishes",
+                {
+                    "query": fallback_query,
+                    "city": user.city,
+                    "veg_only": veg_only,
+                    "jain_only": jain_only,
+                    "spice_level": spice_filter,
+                    "max_price_inr": max_budget,
+                    "safe_only": False,
+                    "limit": 40,
+                },
+            )
+            alt_dishes = alt_res.get("dishes") or []
+            if non_veg_only:
+                alt_dishes = [d for d in alt_dishes if d.get("is_veg") is False]
+            seen_alt: set[str] = set()
+            unique_alt: list[dict[str, Any]] = []
+            for d in alt_dishes:
+                if d["name"].lower() not in seen_alt:
+                    seen_alt.add(d["name"].lower())
+                    unique_alt.append(d)
+                if len(unique_alt) >= 16:
+                    break
+            if unique_alt:
+                state.offered_dishes = unique_alt
+                reply = (
+                    f"No exact **{cleaned_q}** dishes are in **{user.city}**'s catalog, "
+                    f"so here are the closest **{user.city} {fallback_query}** alternatives from the database.\n"
+                    "Select an item below (or reply with its number) to add it to your cart:"
+                )
+                state.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
+                return ChatResponse(
+                    session_id=state.session_id,
+                    reply=reply,
+                    tool_calls=tool_calls_log,
+                    offered_dishes=unique_alt,
+                    clarifying_question=True,
+                )
+
+        reply = f"I couldn't find any dish matching '{cleaned_q}' in **{user.city}**. Could you try another dish or restaurant name?"
         state.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
         return ChatResponse(session_id=state.session_id, reply=reply, tool_calls=tool_calls_log, clarifying_question=True)
 

@@ -58,6 +58,10 @@ class Restaurant(Base):
     is_pure_veg = Column(Boolean, nullable=False, default=False)
     supports_jain = Column(Boolean, nullable=False, default=False)
     address = Column(String(255), nullable=False, default="")
+    lat = Column(Float, nullable=True)
+    lng = Column(Float, nullable=True)
+    open_hours = Column(String(64), nullable=True)
+    price_band = Column(Integer, nullable=True)
 
     dishes = relationship("Dish", back_populates="restaurant", cascade="all, delete-orphan")
 
@@ -75,6 +79,7 @@ class Dish(Base):
     is_vegan = Column(Boolean, nullable=False, default=False)
     is_jain_friendly = Column(Boolean, nullable=False, default=False)
     spice_level = Column(String(24), nullable=False, default="medium")  # mild, medium, spicy
+    spice_score = Column(Integer, nullable=True)  # original 0..5 score from dataset
     allergens = Column(JSON, nullable=True)  # None means missing allergen information
     allergen_info_known = Column(Boolean, nullable=False, default=True)
     prep_time_mins = Column(Integer, nullable=False, default=15)

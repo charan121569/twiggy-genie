@@ -1,9 +1,10 @@
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import HTTPException, status
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -32,6 +33,33 @@ from app.schemas import (
 settings = get_settings()
 
 ORDER_LIFECYCLE = ["CONFIRMED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+
+CITY_ALIASES = {
+    "bangalore": "bengaluru",
+    "blr": "bengaluru",
+    "bombay": "mumbai",
+    "madras": "chennai",
+}
+
+SPELLING_VARIANTS = {
+    "biriyani": ["biriyani", "biryani"],
+    "biryani": ["biryani", "biriyani"],
+    "dosa": ["dosa", "dosai"],
+    "dosai": ["dosai", "dosa"],
+    "idli": ["idli", "idly"],
+    "idly": ["idly", "idli"],
+    "pulka": ["pulka", "phulka"],
+    "phulka": ["phulka", "pulka"],
+    "chapati": ["chapati", "chapathi"],
+    "chapathi": ["chapathi", "chapati"],
+}
+
+
+def normalize_city(city: Optional[str]) -> Optional[str]:
+    if not city:
+        return None
+    cleaned = city.strip().lower()
+    return CITY_ALIASES.get(cleaned, cleaned)
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -103,7 +131,7 @@ def search_restaurants_service(
 ) -> list[RestaurantOut]:
     q = db.query(Restaurant)
     if city:
-        q = q.filter(func.lower(Restaurant.city) == city.strip().lower())
+        q = q.filter(func.lower(Restaurant.city) == normalize_city(city))
     if cuisine:
         q = q.filter(func.lower(Restaurant.cuisine).contains(cuisine.strip().lower()))
     if query:
@@ -186,9 +214,9 @@ def search_dishes_service(
     safe_only: bool = True,
     limit: int = 25,
 ) -> list[DishOut]:
-    from sqlalchemy import or_
     q = db.query(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id)
-    tokens = []
+    tokens: list[str] = []
+    token_variants: list[list[str]] = []
     if query:
         stop_words = {
             "and", "with", "from", "the", "a", "an", "in", "for", "of", "at", "to",
@@ -196,20 +224,25 @@ def search_dishes_service(
             "have", "has", "are", "you", "can", "please", "just", "like", "some",
             "this", "that", "what", "how", "why", "when", "where", "who",
         }
-        tokens = [t for t in query.strip().lower().split() if t not in stop_words and len(t) >= 3]
+        cleaned_query = re.sub(r"[^\w\s]", " ", query.strip().lower())
+        tokens = [t for t in cleaned_query.split() if t not in stop_words and len(t) >= 3]
         if tokens:
             token_clauses = []
             for tok in tokens:
-                term = f"%{tok}%"
-                token_clauses.append(
-                    func.lower(Dish.name).like(term)
-                    | func.lower(Dish.description).like(term)
-                    | func.lower(Dish.category).like(term)
-                    | func.lower(Restaurant.name).like(term)
-                )
+                variants = SPELLING_VARIANTS.get(tok, [tok])
+                token_variants.append(variants)
+                variant_clauses = []
+                for v in variants:
+                    term = f"%{v}%"
+                    variant_clauses.append(
+                        func.lower(Dish.name).like(term)
+                        | func.lower(Dish.description).like(term)
+                        | func.lower(Dish.category).like(term)
+                    )
+                token_clauses.append(or_(*variant_clauses))
             q = q.filter(or_(*token_clauses))
     if city:
-        q = q.filter(func.lower(Restaurant.city) == city.strip().lower())
+        q = q.filter(func.lower(Restaurant.city) == normalize_city(city))
     if cuisine:
         q = q.filter(func.lower(Restaurant.cuisine).contains(cuisine.strip().lower()))
     if max_price_inr is not None:
@@ -232,9 +265,10 @@ def search_dishes_service(
     if len(tokens) > 1:
         scored = []
         for dish, restaurant in rows:
-            haystack = f"{dish.name} {dish.category} {dish.description} {restaurant.name}".lower()
-            name_hits = sum(1 for tok in tokens if tok in dish.name.lower())
-            all_hits = sum(1 for tok in tokens if tok in haystack)
+            haystack = f"{dish.name} {dish.category} {dish.description}".lower()
+            name_lower = dish.name.lower()
+            name_hits = sum(1 for variants in token_variants if any(v in name_lower for v in variants))
+            all_hits = sum(1 for variants in token_variants if any(v in haystack for v in variants))
             if all_hits > 0:
                 scored.append((all_hits == len(tokens), name_hits, all_hits, dish.popularity_score, dish, restaurant))
         scored.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
@@ -274,7 +308,7 @@ def preview_order_service(db: Session, user: User, req: PreviewOrderRequest) -> 
         )
 
     # 2. City mismatch check
-    if restaurant.city.strip().lower() != delivery_city.lower():
+    if normalize_city(restaurant.city) != normalize_city(delivery_city):
         violations.append(
             GuardrailViolation(
                 code="CITY_MISMATCH",

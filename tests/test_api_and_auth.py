@@ -54,14 +54,16 @@ def test_commerce_filters_and_order_lifecycle(client: TestClient):
     rests = client.get("/api/restaurants?city=Bengaluru&is_open=true&limit=20").json()
     assert len(rests) > 0
     assert all(r["city"] == "Bengaluru" and r["is_open"] is True for r in rests)
+    assert any(r["id"] == "R001" and r["name"] == "Chaat Hub 1" for r in rests)
 
-    # Preview order at Meghana Foods (rest_001)
-    menu = client.get("/api/restaurants/rest_001/menu", headers=headers).json()
-    dish = menu["dishes"][1]  # Mild Paneer Makhani (310 INR)
+    # Preview order at R001 (Chaat Hub 1) with D0001 (Mysore Masala Dosa)
+    menu = client.get("/api/restaurants/R001/menu", headers=headers).json()
+    assert menu["restaurant"]["name"] == "Chaat Hub 1"
+    dish = next(d for d in menu["dishes"] if d["id"] == "D0001")
     preview = client.post(
         "/api/orders/preview",
         headers=headers,
-        json={"restaurant_id": "rest_001", "items": [{"dish_id": dish["id"], "quantity": 2}]},
+        json={"restaurant_id": "R001", "items": [{"dish_id": dish["id"], "quantity": 2}]},
     )
     assert preview.status_code == 200
     p_data = preview.json()
@@ -93,13 +95,13 @@ def test_group_cart_permissions(client: TestClient):
     gc_res = client.post(
         "/api/group-carts",
         headers={"Authorization": f"Bearer {owner_token}"},
-        json={"restaurant_id": "rest_001"},
+        json={"restaurant_id": "R001"},
     )
     assert gc_res.status_code == 201
     share_token = gc_res.json()["share_token"]
 
     # Another user can add a veg item
-    menu = client.get("/api/restaurants/rest_001/menu", headers={"Authorization": f"Bearer {other_token}"}).json()
+    menu = client.get("/api/restaurants/R001/menu", headers={"Authorization": f"Bearer {other_token}"}).json()
     veg_dish = next(d for d in menu["dishes"] if d["is_veg"] and d["allergen_info_known"] and not d["allergens"])
     add_res = client.post(
         f"/api/group-carts/{share_token}/items",
