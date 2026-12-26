@@ -85,3 +85,49 @@ def test_genie_multi_turn_modifications_hinglish_and_usual(client: TestClient):
     v2 = client.post("/api/chat", headers=veg_headers, json={"message": "yes", "session_id": v1["session_id"]}).json()
     assert len(v2["offered_dishes"]) >= 1
     assert all(d["is_veg"] is True and d["safety_status"] == "SAFE" for d in v2["offered_dishes"])
+
+
+def test_dish_search_normalization_city_and_no_unrelated_alternatives(client: TestClient):
+    token = get_token(client, "demo@genie.food")  # Bengaluru
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Bangalore / Bengaluru equivalence on REST & search
+    blr_dishes = client.get("/api/dishes?city=Bengaluru&query=dosa", headers=headers).json()
+    bgl_dishes = client.get("/api/dishes?city=Bangalore&query=dosa", headers=headers).json()
+    assert len(blr_dishes) > 0
+    assert len(blr_dishes) == len(bgl_dishes)
+
+    # 2. paneer & dosa in Bengaluru return real matching dishes
+    paneer_resp = client.post("/api/chat", headers=headers, json={"message": "paneer"}).json()
+    assert len(paneer_resp["offered_dishes"]) > 0
+    assert all("paneer" in d["name"].lower() for d in paneer_resp["offered_dishes"])
+
+    dosa_resp = client.post("/api/chat", headers=headers, json={"message": "dosa"}).json()
+    assert len(dosa_resp["offered_dishes"]) > 0
+    assert all("dosa" in d["name"].lower() for d in dosa_resp["offered_dishes"])
+
+    # 3. Dish that does not exist
+    missing_resp = client.post("/api/chat", headers=headers, json={"message": "order xyznonexistentdish"}).json()
+    assert missing_resp["offered_dishes"] == []
+    assert "no dishes matching" in missing_resp["reply"].lower()
+
+    # 4. Dish that exists in another city (biryani in Chennai/Hyderabad/Mumbai) but not Bengaluru:
+    # returns all real biryani items with their city noted (never Egg Fried Rice / Jeera Rice)
+    for q in ("biriyani", "biryani"):
+        blr_bir = client.post("/api/chat", headers=headers, json={"message": q}).json()
+        assert len(blr_bir["offered_dishes"]) > 0
+        assert all("biryani" in d["name"].lower() for d in blr_bir["offered_dishes"])
+        assert "egg fried rice" not in blr_bir["reply"].lower()
+        assert "jeera rice" not in blr_bir["reply"].lower()
+
+    # 5. Switch user city to Hyderabad -> biriyani & biryani both return real Hyderabad biryani dishes
+    client.put("/api/profile", headers=headers, json={"city": "Hyderabad"})
+    try:
+        hyd_bir1 = client.post("/api/chat", headers=headers, json={"message": "biriyani"}).json()
+        hyd_bir2 = client.post("/api/chat", headers=headers, json={"message": "biryani"}).json()
+        assert len(hyd_bir1["offered_dishes"]) > 0
+        assert len(hyd_bir1["offered_dishes"]) == len(hyd_bir2["offered_dishes"])
+        assert all("biryani" in d["name"].lower() for d in hyd_bir1["offered_dishes"])
+        assert all(d["restaurant_city"] == "Hyderabad" for d in hyd_bir1["offered_dishes"])
+    finally:
+        client.put("/api/profile", headers=headers, json={"city": "Bengaluru"})

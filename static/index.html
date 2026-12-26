@@ -895,7 +895,7 @@
           card.innerHTML = `
             <div style="min-width:0;">
               <div style="font-weight:600;font-size:0.83rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${idx + 1}. ${d.name}</div>
-              <div style="font-size:0.74rem;color:var(--muted);">${d.restaurant_name || ''} · ₹${d.price_inr} · ${d.is_veg ? 'Veg' : 'Non-Veg'} · <span style="color:${isBlocked ? 'var(--red)' : 'var(--green)'};font-weight:600;">${d.safety_status || 'SAFE'}</span></div>
+              <div style="font-size:0.74rem;color:var(--muted);">${d.restaurant_name || ''}${d.restaurant_city ? ' (' + d.restaurant_city + ')' : ''} · ₹${d.price_inr} · ${d.is_veg ? 'Veg' : 'Non-Veg'} · <span style="color:${isBlocked ? 'var(--red)' : 'var(--green)'};font-weight:600;">${d.safety_status || 'SAFE'}</span></div>
               ${reasonHint}
             </div>
           `;

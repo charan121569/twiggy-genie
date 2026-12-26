@@ -126,6 +126,7 @@ def search_dishes(
     max_delivery_eta_mins: Optional[int] = None,
     open_only: bool = True,
     safe_only: bool = True,
+    all_cities: bool = False,
     limit: int = Field(default=20, ge=1, le=100),
     ctx: Context = None,  # type: ignore[assignment]
 ) -> DishSearchResult:
@@ -137,7 +138,7 @@ def search_dishes(
             db=db,
             user=user,
             query=query,
-            city=city or user.city,
+            city=None if all_cities else (city or user.city),
             cuisine=cuisine,
             max_price_inr=max_price_inr,
             veg_only=veg_only,

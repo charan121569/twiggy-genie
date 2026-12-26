@@ -767,55 +767,49 @@ async def run_genie_turn(user: User, message: str, session_id: Optional[str] = N
         return ChatResponse(session_id=state.session_id, reply=reply, tool_calls=tool_calls_log, clarifying_question=True)
 
     if not dishes:
-        # Intelligent single retry with relevant synonym (e.g. "biryani" -> "rice") within the same city
-        fallback_query = None
-        if "biryani" in cleaned_q:
-            fallback_query = "rice"
-        elif "pulao" in cleaned_q:
-            fallback_query = "rice"
+        other_city_res, _ = await call(
+            "search_dishes",
+            {
+                "query": cleaned_q,
+                "all_cities": True,
+                "veg_only": veg_only,
+                "jain_only": jain_only,
+                "spice_level": spice_filter,
+                "max_price_inr": max_budget,
+                "safe_only": False,
+                "limit": 60,
+            },
+        ) if len(cleaned_q) >= 2 else ({"dishes": []}, False)
+        other_dishes = other_city_res.get("dishes") or []
+        if non_veg_only:
+            other_dishes = [d for d in other_dishes if d.get("is_veg") is False]
+        seen_other: set[str] = set()
+        unique_other: list[dict[str, Any]] = []
+        for d in other_dishes:
+            if d["name"].lower() not in seen_other:
+                seen_other.add(d["name"].lower())
+                unique_other.append(d)
+            if len(unique_other) >= 24:
+                break
 
-        if fallback_query:
-            alt_res, _ = await call(
-                "search_dishes",
-                {
-                    "query": fallback_query,
-                    "city": user.city,
-                    "veg_only": veg_only,
-                    "jain_only": jain_only,
-                    "spice_level": spice_filter,
-                    "max_price_inr": max_budget,
-                    "safe_only": False,
-                    "limit": 40,
-                },
+        if unique_other:
+            other_cities = sorted({d.get("restaurant_city") for d in unique_other if d.get("restaurant_city")})
+            state.offered_dishes = unique_other
+            reply = (
+                f"No **{cleaned_q}** dishes are available in **{user.city}**, so here are all **{len(unique_other)} unique {cleaned_q} items** "
+                f"from **{', '.join(other_cities)}** in our catalog.\n"
+                f"⚠️ *Note: Ordering requires your Safety Profile city to match the restaurant's city.*"
             )
-            alt_dishes = alt_res.get("dishes") or []
-            if non_veg_only:
-                alt_dishes = [d for d in alt_dishes if d.get("is_veg") is False]
-            seen_alt: set[str] = set()
-            unique_alt: list[dict[str, Any]] = []
-            for d in alt_dishes:
-                if d["name"].lower() not in seen_alt:
-                    seen_alt.add(d["name"].lower())
-                    unique_alt.append(d)
-                if len(unique_alt) >= 16:
-                    break
-            if unique_alt:
-                state.offered_dishes = unique_alt
-                reply = (
-                    f"No exact **{cleaned_q}** dishes are in **{user.city}**'s catalog, "
-                    f"so here are the closest **{user.city} {fallback_query}** alternatives from the database.\n"
-                    "Select an item below (or reply with its number) to add it to your cart:"
-                )
-                state.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
-                return ChatResponse(
-                    session_id=state.session_id,
-                    reply=reply,
-                    tool_calls=tool_calls_log,
-                    offered_dishes=unique_alt,
-                    clarifying_question=True,
-                )
+            state.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
+            return ChatResponse(
+                session_id=state.session_id,
+                reply=reply,
+                tool_calls=tool_calls_log,
+                offered_dishes=unique_other,
+                clarifying_question=True,
+            )
 
-        reply = f"I couldn't find any dish matching '{cleaned_q}' in **{user.city}**. Could you try another dish or restaurant name?"
+        reply = f"No dishes matching '{cleaned_q}' are available in **{user.city}** or other catalog cities. Please try another dish or restaurant name."
         state.history.extend([{"role": "user", "content": message}, {"role": "assistant", "content": reply}])
         return ChatResponse(session_id=state.session_id, reply=reply, tool_calls=tool_calls_log, clarifying_question=True)
 
